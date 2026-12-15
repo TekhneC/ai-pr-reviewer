@@ -4,10 +4,15 @@ on:
   workflow_call:
     inputs:
       model:
-        description: "Gemini model name (e.g. gemini-2.5-flash, gemini-2.5-pro)"
+        description: "Gemini model name (e.g. gemini-4-neon for Paid Tier, gemini-4-hydrogen for Free Tier)"
         required: false
         type: string
-        default: "gemini-2.5-flash"
+        default: "gemini-4-neon"
+      thinking_level:
+        description: "Optional thinking level for Gemini 4 models (low, medium, high, xhigh)"
+        required: false
+        type: string
+        default: "high"
       language:
         description: "Review output language"
         required: false
@@ -78,6 +83,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GEMINI_MODEL: ${{ inputs.model }}
+          THINKING_LEVEL: ${{ inputs.thinking_level }}
           REVIEW_LANGUAGE: ${{ inputs.language }}
           MAX_DIFF_CHARS: ${{ inputs.max_diff_chars }}
           CUSTOM_RULES: ${{ inputs.custom_rules }}

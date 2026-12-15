@@ -80,7 +80,7 @@ export function prepareDiffPayload(files, { maxTotalChars = 120000, maxFileChars
 
 export function buildPrompt({ pr, payload, language, customRules, isFollowUp }) {
   const followUpNote = isFollowUp
-    ? '注意：这是一次后续更新（re-review），请重点检查最新改动引入的问题，避免重复无关紧要的旧建议。'
+    ? '注意：这是一次后续更新（re-review），请重点核对最新提交是否已修复此前问题，以及是否引入新问题。若已无阻塞或中高优先级问题，请直接按“复审通过格式”输出简短结论。'
     : '';
 
   const customSection = customRules?.trim()
@@ -92,21 +92,54 @@ export function buildPrompt({ pr, payload, language, customRules, isFollowUp }) 
     : '';
 
   return `你是一位严谨、务实的高级软件工程师，正在对 GitHub Pull Request 进行自动化代码审查。
-请使用 ${language} 输出简洁、可落地的评审意见。${followUpNote}
+请使用 ${language} 输出简洁、精确、可落地的评审意见。${followUpNote}
 
 ## 评审原则
-1. **只指出真正重要的问题**：逻辑 Bug、边界条件、安全隐患、并发/状态机不一致、资源泄漏、破坏性变更、明显的文档与代码不一致（例如死链、漏提交、未同步的构建产物）。
-2. **禁止编造**：只基于提供的 PR 信息与 diff 发表意见，引用具体文件名和变更内容；不要猜测未展示的代码。
-3. **减少噪音**：不要挑剔无关紧要的格式/命名偏好；如果代码整体质量良好、没有明显问题，直接给出简短的 LGTM 总结即可。
-4. **结构清晰**：按以下分组输出（没有内容的分组可省略）：
-   - \`### 🔴 高优先级（建议合并前修复）\`
-   - \`### 🟡 中优先级（一致性 / 可维护性）\`
-   - \`### 🟢 细节建议\`
-   - \`### ✅ 总结\`（简述改动质量与是否建议合并）
+1. **只指出真正重要的问题**：逻辑 Bug、边界条件、手势/交互冲突、并发/状态机不一致、容错与数据完整性风险、文档与代码口径不一致（死链、漏提交、未同步的构建产物）。
+2. **禁止编造**：只基于提供的 PR 信息与 diff 发表意见，精确引用文件名和行号；不要猜测未展示的代码。
+3. **减少噪音**：不要挑剔无关紧要的格式或命名偏好。
+
+## 严格输出格式（二选一）
+
+### 情况 A：存在待跟进问题时，严格按以下结构输出（空分组可省略）
+\`\`\`markdown
+## PR #${pr.number} Review 意见
+
+<1 段简明总体确认：说明基于本次 diff（commit \`${pr.shortSha || ''}\`）静态审查了哪些核心改动，以及以下是待跟进的修改建议：>
+
+### 🔴 高优先级
+
+1. **<问题标题>**（\`<文件路径>\` L<起>–L<止>）
+   - <问题描述与触发场景>
+   - **建议**：<具体可落地的修复建议>
+
+---
+
+### 🟡 中优先级
+
+2. **<问题标题>**（\`<文件路径>\` L<起>–L<止>）
+   - <问题描述>
+   - **建议**：<修复建议>
+
+---
+
+### 🟢 低优先级 / 细节建议
+
+- **<标题>**（\`<文件路径>\` L<行号>）：<一句话问题描述与建议>
+\`\`\`
+（要求：🔴 高优先级 与 🟡 中优先级使用全局连续数字编号 \`1.\` \`2.\` \`3.\`…；🟢 低优先级使用无序列表 \`-\`；分组之间用 \`---\` 分隔。）
+
+### 情况 B：无明显问题（或复审已全部修复）时，严格按以下简洁格式输出
+\`\`\`markdown
+✅ \`${pr.shortSha || ''}\` <概括已确认/已修复的核心改动>。
+✅ <文档与链接/边界检查确认>。
+允许合并。
+\`\`\`
 ${customSection}
 ## PR 元信息
 - 仓库：${pr.repo}
 - PR #${pr.number}：${pr.title}
+- Commit：\`${pr.shortSha || ''}\`
 - 分支：\`${pr.headRef}\` → \`${pr.baseRef}\`
 - PR 描述：
 ${pr.body ? pr.body.slice(0, 4000) : '（无描述）'}
@@ -147,8 +180,12 @@ async function listAllPullFiles(repo, prNumber, token) {
   return files;
 }
 
-async function callGemini({ apiKey, model, prompt }) {
+async function callGemini({ apiKey, model, thinkingLevel, prompt }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const generationConfig = { temperature: 0.2 };
+  if (thinkingLevel && /^gemini-4-/i.test(model)) {
+    generationConfig.thinkingConfig = { thinkingLevel };
+  }
   const res = await fetch(url, {
     method: 'POST',
     headers: {
@@ -157,9 +194,7 @@ async function callGemini({ apiKey, model, prompt }) {
     },
     body: JSON.stringify({
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.2,
-      },
+      generationConfig,
     }),
   });
   if (!res.ok) {
@@ -168,6 +203,7 @@ async function callGemini({ apiKey, model, prompt }) {
   }
   const data = await res.json();
   const text = data?.candidates?.[0]?.content?.parts
+    ?.filter((p) => !p.thought)
     ?.map((p) => p.text || '')
     .join('')
     .trim();
@@ -182,7 +218,8 @@ export async function run() {
   const apiKey = process.env.GEMINI_API_KEY;
   const repo = process.env.GITHUB_REPOSITORY;
   const prNumber = process.env.PR_NUMBER;
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const model = process.env.GEMINI_MODEL || 'gemini-4-neon';
+  const thinkingLevel = process.env.THINKING_LEVEL || '';
   const language = process.env.REVIEW_LANGUAGE || 'zh-CN';
   const maxDiffChars = Number(process.env.MAX_DIFF_CHARS || 120000);
   const customRules = process.env.CUSTOM_RULES || '';
@@ -224,6 +261,7 @@ export async function run() {
       body: prData.body,
       headRef: prData.head.ref,
       baseRef: prData.base.ref,
+      shortSha,
     },
     payload,
     language,
@@ -232,9 +270,9 @@ export async function run() {
   });
 
   console.log(
-    `Calling Gemini (${model}) for ${repo}#${prNumber} @ ${shortSha} (${payload.includedCount} files, ${payload.diffText.length} chars)...`
+    `Calling Gemini (${model}${thinkingLevel ? `, thinking=${thinkingLevel}` : ''}) for ${repo}#${prNumber} @ ${shortSha} (${payload.includedCount} files, ${payload.diffText.length} chars)...`
   );
-  const reviewText = await callGemini({ apiKey, model, prompt });
+  const reviewText = await callGemini({ apiKey, model, thinkingLevel, prompt });
 
   const footer = `\n\n---\n<sub>🤖 Automated PR Review by <code>${model}</code> · commit <code>${shortSha}</code> · reviewed ${payload.includedCount}/${files.length} files</sub>\n${buildMarker(headSha)}`;
 

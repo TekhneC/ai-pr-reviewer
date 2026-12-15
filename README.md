@@ -45,7 +45,7 @@ jobs:
   ai-review:
     uses: TekhneC/ai-pr-reviewer/.github/workflows/pr-review.yml@main
     with:
-      model: gemini-2.5-flash
+      model: gemini-4-neon # Paid Tier；免费档可改为 gemini-4-hydrogen
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 ```
@@ -59,7 +59,8 @@ jobs:
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
-| `model` | `gemini-2.5-flash` | Gemini 模型，复杂仓库可改为 `gemini-2.5-pro` |
+| `model` | `gemini-4-neon` | Gemini 模型；`gemini-4-neon` 仅支持 API Paid Tier（\$3/1M input，\$15/1M output），免费档可改用 `gemini-4-hydrogen` |
+| `thinking_level` | `high` | Gemini 4 思考深度：`low` / `medium` / `high` / `xhigh` |
 | `language` | `zh-CN` | 输出语言 |
 | `max_diff_chars` | `120000` | 单次送入模型的最大 diff 字符数 |
 | `custom_rules` | `""` | 仓库专属评审规范（如禁止提交大文件、必须校验某协议等） |
