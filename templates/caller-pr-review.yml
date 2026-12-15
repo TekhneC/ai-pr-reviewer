@@ -1,0 +1,17 @@
+name: PR Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ai-review:
+    uses: TekhneC/ai-pr-reviewer/.github/workflows/pr-review.yml@main
+    with:
+      model: gemini-2.5-flash
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

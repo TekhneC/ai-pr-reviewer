@@ -1,0 +1,84 @@
+name: AI PR Review (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      model:
+        description: "Gemini model name (e.g. gemini-2.5-flash, gemini-2.5-pro)"
+        required: false
+        type: string
+        default: "gemini-2.5-flash"
+      language:
+        description: "Review output language"
+        required: false
+        type: string
+        default: "zh-CN"
+      max_diff_chars:
+        description: "Maximum total diff characters sent to Gemini"
+        required: false
+        type: number
+        default: 120000
+      custom_rules:
+        description: "Optional extra repository-specific review instructions"
+        required: false
+        type: string
+        default: ""
+      workflow_ref:
+        description: "Ref of TekhneC/ai-pr-reviewer to check out scripts from"
+        required: false
+        type: string
+        default: "main"
+    secrets:
+      GEMINI_API_KEY:
+        description: "Google AI Studio Gemini API Key"
+        required: false
+
+jobs:
+  review:
+    name: Gemini PR Review
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check Gemini API key availability
+        id: check_key
+        env:
+          HAS_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::notice::GEMINI_API_KEY secret is not configured (or unavailable on fork PR). Skipping AI PR review."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout reviewer scripts
+        if: steps.check_key.outputs.run == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: TekhneC/ai-pr-reviewer
+          ref: ${{ inputs.workflow_ref }}
+          path: .ai-pr-reviewer
+          sparse-checkout: |
+            scripts/review.mjs
+
+      - name: Setup Node.js
+        if: steps.check_key.outputs.run == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run Gemini PR Review
+        if: steps.check_key.outputs.run == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GEMINI_MODEL: ${{ inputs.model }}
+          REVIEW_LANGUAGE: ${{ inputs.language }}
+          MAX_DIFF_CHARS: ${{ inputs.max_diff_chars }}
+          CUSTOM_RULES: ${{ inputs.custom_rules }}
+        run: node .ai-pr-reviewer/scripts/review.mjs
