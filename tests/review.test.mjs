@@ -1,0 +1,71 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  shouldSkipFile,
+  buildMarker,
+  findReviewedShas,
+  prepareDiffPayload,
+  buildPrompt,
+} from '../scripts/review.mjs';
+
+test('skips lockfiles, minified bundles, binaries, and build directories', () => {
+  assert.equal(shouldSkipFile('package-lock.json'), true);
+  assert.equal(shouldSkipFile('web/pnpm-lock.yaml'), true);
+  assert.equal(shouldSkipFile('assets/app.min.js'), true);
+  assert.equal(shouldSkipFile('docs/diagram.png'), true);
+  assert.equal(shouldSkipFile('dist/bundle.js'), true);
+  assert.equal(shouldSkipFile('src/main.js'), false);
+  assert.equal(shouldSkipFile('README.md'), false);
+});
+
+test('extracts reviewed commit SHAs from hidden HTML markers', () => {
+  const sha1 = 'abcdef1234567890abcdef1234567890abcdef12';
+  const sha2 = '1234567890abcdef1234567890abcdef12345678';
+  const reviews = [
+    { body: `Looks good\n${buildMarker(sha1)}` },
+    { body: 'Human comment without marker' },
+    { body: `Follow-up\n${buildMarker(sha2)}` },
+  ];
+  assert.deepEqual(findReviewedShas(reviews), [sha1, sha2]);
+});
+
+test('prepares diff payload respecting skip rules and character budgets', () => {
+  const files = [
+    { filename: 'package-lock.json', status: 'modified', additions: 500, deletions: 100, patch: '+lock' },
+    { filename: 'img.png', status: 'added', additions: 0, deletions: 0 },
+    { filename: 'src/a.js', status: 'modified', additions: 5, deletions: 2, patch: '@@ -1 +1 @@\n-old\n+new' },
+    { filename: 'src/big.js', status: 'added', additions: 999, deletions: 0, patch: '+'.repeat(5000) },
+  ];
+  const payload = prepareDiffPayload(files, { maxTotalChars: 2500, maxFileChars: 1000 });
+  assert.equal(payload.includedCount, 2);
+  assert.equal(payload.skipped.length, 2);
+  assert.equal(payload.truncated.length, 1);
+  assert.match(payload.diffText, /src\/a\.js/);
+  assert.match(payload.diffText, /truncated/);
+});
+
+test('builds structured prompt with custom rules and follow-up notice', () => {
+  const prompt = buildPrompt({
+    pr: {
+      repo: 'TekhneC/demo',
+      number: 7,
+      title: 'Fix BLE parsing',
+      body: 'Checks monotonicity',
+      headRef: 'fix/ble',
+      baseRef: 'main',
+    },
+    payload: {
+      diffText: '### File: src/input.js\n```diff\n+check()\n```',
+      includedCount: 1,
+      skipped: ['package-lock.json (modified, +10/-5)'],
+      truncated: [],
+    },
+    language: 'zh-CN',
+    customRules: '所有蓝牙解析必须校验时间戳递增。',
+    isFollowUp: true,
+  });
+  assert.match(prompt, /re-review/);
+  assert.match(prompt, /所有蓝牙解析必须校验时间戳递增/);
+  assert.match(prompt, /package-lock\.json/);
+  assert.match(prompt, /Fix BLE parsing/);
+});
