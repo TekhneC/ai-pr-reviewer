@@ -218,7 +218,7 @@ export async function run() {
   const apiKey = process.env.GEMINI_API_KEY;
   const repo = process.env.GITHUB_REPOSITORY;
   const prNumber = process.env.PR_NUMBER;
-  const model = process.env.GEMINI_MODEL || 'gemini-4-neon';
+  const model = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
   const thinkingLevel = process.env.THINKING_LEVEL || '';
   const language = process.env.REVIEW_LANGUAGE || 'zh-CN';
   const maxDiffChars = Number(process.env.MAX_DIFF_CHARS || 120000);

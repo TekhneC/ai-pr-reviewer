@@ -4,10 +4,10 @@ on:
   workflow_call:
     inputs:
       model:
-        description: "Gemini model name (e.g. gemini-4-neon for Paid Tier, gemini-4-hydrogen for Free Tier)"
+        description: "Gemini model name (default: gemini-4-hydrogen for Free Tier; gemini-4-neon for Paid Tier)"
         required: false
         type: string
-        default: "gemini-4-neon"
+        default: "gemini-4-hydrogen"
       thinking_level:
         description: "Optional thinking level for Gemini 4 models (low, medium, high, xhigh)"
         required: false
