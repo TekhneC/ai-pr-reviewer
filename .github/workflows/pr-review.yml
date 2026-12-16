@@ -23,6 +23,16 @@ on:
         required: false
         type: number
         default: 120000
+      max_retries:
+        description: "Max retries when Gemini API returns 503 or 429"
+        required: false
+        type: number
+        default: 2
+      retry_delay_seconds:
+        description: "Wait time in seconds between retries (default: 900 = 15 min)"
+        required: false
+        type: number
+        default: 900
       custom_rules:
         description: "Optional extra repository-specific review instructions"
         required: false
@@ -42,6 +52,7 @@ jobs:
   review:
     name: Gemini PR Review
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     permissions:
       contents: read
@@ -86,5 +97,7 @@ jobs:
           THINKING_LEVEL: ${{ inputs.thinking_level }}
           REVIEW_LANGUAGE: ${{ inputs.language }}
           MAX_DIFF_CHARS: ${{ inputs.max_diff_chars }}
+          MAX_RETRIES: ${{ inputs.max_retries }}
+          RETRY_DELAY_SECONDS: ${{ inputs.retry_delay_seconds }}
           CUSTOM_RULES: ${{ inputs.custom_rules }}
         run: node .ai-pr-reviewer/scripts/review.mjs

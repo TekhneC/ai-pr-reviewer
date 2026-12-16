@@ -180,37 +180,82 @@ async function listAllPullFiles(repo, prNumber, token) {
   return files;
 }
 
-async function callGemini({ apiKey, model, thinkingLevel, prompt }) {
+const RETRYABLE_STATUSES = new Set([429, 503]);
+
+function defaultSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function parseRetryAfterMs(headerValue) {
+  if (!headerValue) return 0;
+  const seconds = Number(headerValue);
+  if (Number.isFinite(seconds) && seconds > 0) return Math.round(seconds * 1000);
+  const dateMs = Date.parse(headerValue);
+  if (Number.isFinite(dateMs)) return Math.max(0, dateMs - Date.now());
+  return 0;
+}
+
+export async function callGemini({
+  apiKey,
+  model,
+  thinkingLevel,
+  prompt,
+  maxRetries = 2,
+  retryDelaySeconds = 900,
+  fetchImpl = fetch,
+  sleep = defaultSleep,
+}) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const generationConfig = { temperature: 0.2 };
   if (thinkingLevel && /^gemini-4-/i.test(model)) {
     generationConfig.thinkingConfig = { thinkingLevel };
   }
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig,
-    }),
+
+  const body = JSON.stringify({
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig,
   });
-  if (!res.ok) {
+
+  const totalAttempts = Math.max(1, Math.floor(maxRetries) + 1);
+  const baseDelayMs = Math.max(0, Math.round(retryDelaySeconds * 1000));
+
+  for (let attempt = 1; attempt <= totalAttempts; attempt++) {
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body,
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      const text = data?.candidates?.[0]?.content?.parts
+        ?.filter((p) => !p.thought)
+        ?.map((p) => p.text || '')
+        .join('')
+        .trim();
+      if (!text) {
+        throw new Error(`Gemini API returned empty content: ${JSON.stringify(data).slice(0, 400)}`);
+      }
+      return text;
+    }
+
     const text = await res.text();
+    if (RETRYABLE_STATUSES.has(res.status) && attempt < totalAttempts) {
+      const retryAfterMs = parseRetryAfterMs(res.headers?.get?.('retry-after'));
+      const waitMs = Math.max(baseDelayMs, retryAfterMs);
+      const waitMin = (waitMs / 60000).toFixed(1);
+      console.log(
+        `Gemini API returned ${res.status} on attempt ${attempt}/${totalAttempts}. Waiting ${waitMin} min (${Math.round(waitMs / 1000)}s) before retry...`
+      );
+      await sleep(waitMs);
+      continue;
+    }
+
     throw new Error(`Gemini API failed (${res.status}): ${text.slice(0, 500)}`);
   }
-  const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts
-    ?.filter((p) => !p.thought)
-    ?.map((p) => p.text || '')
-    .join('')
-    .trim();
-  if (!text) {
-    throw new Error(`Gemini API returned empty content: ${JSON.stringify(data).slice(0, 400)}`);
-  }
-  return text;
 }
 
 export async function run() {
@@ -222,6 +267,8 @@ export async function run() {
   const thinkingLevel = process.env.THINKING_LEVEL || '';
   const language = process.env.REVIEW_LANGUAGE || 'zh-CN';
   const maxDiffChars = Number(process.env.MAX_DIFF_CHARS || 120000);
+  const maxRetries = Number(process.env.MAX_RETRIES ?? 2);
+  const retryDelaySeconds = Number(process.env.RETRY_DELAY_SECONDS ?? 900);
   const customRules = process.env.CUSTOM_RULES || '';
 
   if (!token || !repo || !prNumber) {
@@ -272,7 +319,14 @@ export async function run() {
   console.log(
     `Calling Gemini (${model}${thinkingLevel ? `, thinking=${thinkingLevel}` : ''}) for ${repo}#${prNumber} @ ${shortSha} (${payload.includedCount} files, ${payload.diffText.length} chars)...`
   );
-  const reviewText = await callGemini({ apiKey, model, thinkingLevel, prompt });
+  const reviewText = await callGemini({
+    apiKey,
+    model,
+    thinkingLevel,
+    prompt,
+    maxRetries,
+    retryDelaySeconds,
+  });
 
   const footer = `\n\n---\n<sub>🤖 Automated PR Review by <code>${model}</code> · commit <code>${shortSha}</code> · reviewed ${payload.includedCount}/${files.length} files</sub>\n${buildMarker(headSha)}`;
 

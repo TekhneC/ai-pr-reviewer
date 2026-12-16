@@ -10,6 +10,9 @@ concurrency:
 
 jobs:
   ai-review:
+    permissions:
+      contents: read
+      pull-requests: write
     uses: TekhneC/ai-pr-reviewer/.github/workflows/pr-review.yml@main
     with:
       model: gemini-4-hydrogen # Free Tier; 开启 Paid Tier 后可改用 gemini-4-neon
