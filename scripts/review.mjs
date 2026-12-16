@@ -195,6 +195,14 @@ function parseRetryAfterMs(headerValue) {
   return 0;
 }
 
+export function parseNumericEnv(raw, fallback) {
+  if (raw === undefined || raw === null) return fallback;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return fallback;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 export async function callGemini({
   apiKey,
   model,
@@ -216,8 +224,10 @@ export async function callGemini({
     generationConfig,
   });
 
-  const totalAttempts = Math.max(1, Math.floor(maxRetries) + 1);
-  const baseDelayMs = Math.max(0, Math.round(retryDelaySeconds * 1000));
+  const safeRetries = Number.isFinite(maxRetries) ? maxRetries : 2;
+  const safeDelaySeconds = Number.isFinite(retryDelaySeconds) ? retryDelaySeconds : 900;
+  const totalAttempts = Math.max(1, Math.floor(safeRetries) + 1);
+  const baseDelayMs = Math.max(0, Math.round(safeDelaySeconds * 1000));
 
   for (let attempt = 1; attempt <= totalAttempts; attempt++) {
     const res = await fetchImpl(url, {
@@ -266,9 +276,9 @@ export async function run() {
   const model = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
   const thinkingLevel = process.env.THINKING_LEVEL || '';
   const language = process.env.REVIEW_LANGUAGE || 'zh-CN';
-  const maxDiffChars = Number(process.env.MAX_DIFF_CHARS || 120000);
-  const maxRetries = Number(process.env.MAX_RETRIES ?? 2);
-  const retryDelaySeconds = Number(process.env.RETRY_DELAY_SECONDS ?? 900);
+  const maxDiffChars = parseNumericEnv(process.env.MAX_DIFF_CHARS, 120000);
+  const maxRetries = parseNumericEnv(process.env.MAX_RETRIES, 2);
+  const retryDelaySeconds = parseNumericEnv(process.env.RETRY_DELAY_SECONDS, 900);
   const customRules = process.env.CUSTOM_RULES || '';
 
   if (!token || !repo || !prNumber) {

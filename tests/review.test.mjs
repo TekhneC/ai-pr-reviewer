@@ -7,6 +7,7 @@ import {
   prepareDiffPayload,
   buildPrompt,
   callGemini,
+  parseNumericEnv,
 } from '../scripts/review.mjs';
 
 test('skips lockfiles, minified bundles, binaries, and build directories', () => {
@@ -130,4 +131,44 @@ test('callGemini does not retry non-retryable 400 errors', async () => {
   );
   assert.equal(calls, 1);
   assert.deepEqual(sleeps, []);
+});
+
+test('parseNumericEnv falls back on empty, whitespace, or non-finite values', () => {
+  assert.equal(parseNumericEnv(undefined, 900), 900);
+  assert.equal(parseNumericEnv('', 900), 900);
+  assert.equal(parseNumericEnv('   ', 2), 2);
+  assert.equal(parseNumericEnv('abc', 2), 2);
+  assert.equal(parseNumericEnv('Infinity', 2), 2);
+  assert.equal(parseNumericEnv('0', 2), 0);
+  assert.equal(parseNumericEnv(' 15 ', 2), 15);
+});
+
+test('callGemini falls back to safe defaults when retry parameters are NaN', async () => {
+  let calls = 0;
+  const sleeps = [];
+  const fakeFetch = async () => {
+    calls++;
+    if (calls === 1) {
+      return { ok: false, status: 503, headers: new Headers(), text: async () => 'busy' };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }),
+    };
+  };
+
+  const result = await callGemini({
+    apiKey: 'test-key',
+    model: 'gemini-4-hydrogen',
+    prompt: 'review',
+    maxRetries: Number.NaN,
+    retryDelaySeconds: Number.NaN,
+    fetchImpl: fakeFetch,
+    sleep: async (ms) => sleeps.push(ms),
+  });
+
+  assert.equal(result, 'ok');
+  assert.equal(calls, 2);
+  assert.deepEqual(sleeps, [900000]);
 });
