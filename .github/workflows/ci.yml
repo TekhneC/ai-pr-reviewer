@@ -1,0 +1,35 @@
+name: CI & AI PR Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Review Script Unit Tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run unit tests
+        run: node --test tests/review.test.mjs
+
+  ai-review:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/pr-review.yml
+    with:
+      model: gemini-4-hydrogen
+      thinking_level: high
+      workflow_ref: ${{ github.event.pull_request.head.repo.full_name == 'TekhneC/ai-pr-reviewer' && github.event.pull_request.head.sha || 'main' }}
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

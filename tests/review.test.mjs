@@ -6,6 +6,8 @@ import {
   findReviewedShas,
   prepareDiffPayload,
   buildPrompt,
+  callGemini,
+  parseNumericEnv,
 } from '../scripts/review.mjs';
 
 test('skips lockfiles, minified bundles, binaries, and build directories', () => {
@@ -68,4 +70,105 @@ test('builds structured prompt with custom rules and follow-up notice', () => {
   assert.match(prompt, /所有蓝牙解析必须校验时间戳递增/);
   assert.match(prompt, /package-lock\.json/);
   assert.match(prompt, /Fix BLE parsing/);
+});
+
+test('callGemini retries on 503 and 429 with configured delay and succeeds', async () => {
+  let calls = 0;
+  const sleeps = [];
+  const fakeFetch = async () => {
+    calls++;
+    if (calls === 1) {
+      return { ok: false, status: 503, headers: new Headers(), text: async () => 'high demand' };
+    }
+    if (calls === 2) {
+      return { ok: false, status: 429, headers: new Headers({ 'retry-after': '1000' }), text: async () => 'rate limited' };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ thought: true, text: 'thinking...' }, { text: '允许合并。' }] } }],
+      }),
+    };
+  };
+
+  const result = await callGemini({
+    apiKey: 'test-key',
+    model: 'gemini-4-hydrogen',
+    thinkingLevel: 'high',
+    prompt: 'review',
+    maxRetries: 2,
+    retryDelaySeconds: 900,
+    fetchImpl: fakeFetch,
+    sleep: async (ms) => sleeps.push(ms),
+  });
+
+  assert.equal(result, '允许合并。');
+  assert.equal(calls, 3);
+  assert.deepEqual(sleeps, [900000, 1000000]);
+});
+
+test('callGemini does not retry non-retryable 400 errors', async () => {
+  let calls = 0;
+  const sleeps = [];
+  const fakeFetch = async () => {
+    calls++;
+    return { ok: false, status: 400, headers: new Headers(), text: async () => 'bad request' };
+  };
+
+  await assert.rejects(
+    () =>
+      callGemini({
+        apiKey: 'test-key',
+        model: 'gemini-4-hydrogen',
+        prompt: 'review',
+        maxRetries: 2,
+        retryDelaySeconds: 900,
+        fetchImpl: fakeFetch,
+        sleep: async (ms) => sleeps.push(ms),
+      }),
+    /Gemini API failed \(400\)/
+  );
+  assert.equal(calls, 1);
+  assert.deepEqual(sleeps, []);
+});
+
+test('parseNumericEnv falls back on empty, whitespace, or non-finite values', () => {
+  assert.equal(parseNumericEnv(undefined, 900), 900);
+  assert.equal(parseNumericEnv('', 900), 900);
+  assert.equal(parseNumericEnv('   ', 2), 2);
+  assert.equal(parseNumericEnv('abc', 2), 2);
+  assert.equal(parseNumericEnv('Infinity', 2), 2);
+  assert.equal(parseNumericEnv('0', 2), 0);
+  assert.equal(parseNumericEnv(' 15 ', 2), 15);
+});
+
+test('callGemini falls back to safe defaults when retry parameters are NaN', async () => {
+  let calls = 0;
+  const sleeps = [];
+  const fakeFetch = async () => {
+    calls++;
+    if (calls === 1) {
+      return { ok: false, status: 503, headers: new Headers(), text: async () => 'busy' };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }),
+    };
+  };
+
+  const result = await callGemini({
+    apiKey: 'test-key',
+    model: 'gemini-4-hydrogen',
+    prompt: 'review',
+    maxRetries: Number.NaN,
+    retryDelaySeconds: Number.NaN,
+    fetchImpl: fakeFetch,
+    sleep: async (ms) => sleeps.push(ms),
+  });
+
+  assert.equal(result, 'ok');
+  assert.equal(calls, 2);
+  assert.deepEqual(sleeps, [900000]);
 });

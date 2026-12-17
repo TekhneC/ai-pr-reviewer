@@ -43,6 +43,9 @@ concurrency:
 
 jobs:
   ai-review:
+    permissions:
+      contents: read
+      pull-requests: write
     uses: TekhneC/ai-pr-reviewer/.github/workflows/pr-review.yml@main
     with:
       model: gemini-4-hydrogen # Free Tier；开启 Paid Tier 后可改用 gemini-4-neon
@@ -63,6 +66,8 @@ jobs:
 | `thinking_level` | `high` | Gemini 4 思考深度：`low` / `medium` / `high` / `xhigh` |
 | `language` | `zh-CN` | 输出语言 |
 | `max_diff_chars` | `120000` | 单次送入模型的最大 diff 字符数 |
+| `max_retries` | `2` | 遇到 Gemini API `503` / `429` 时的最大自动重试次数 |
+| `retry_delay_seconds` | `900` | 重试间隔秒数（默认 `900` 秒 = 15 分钟；若响应带更大的 `Retry-After` 则按其等待） |
 | `custom_rules` | `""` | 仓库专属评审规范（如禁止提交大文件、必须校验某协议等） |
 
 ## 本地测试
