@@ -80,32 +80,17 @@ export function prepareDiffPayload(files, { maxTotalChars = 120000, maxFileChars
 
 export function buildPrompt({ pr, payload, language, customRules, isFollowUp }) {
   const followUpNote = isFollowUp
-    ? '注意：这是一次后续更新（re-review），请重点核对最新提交是否已修复此前问题，以及是否引入新问题。若已无阻塞或中高优先级问题，请直接按“复审通过格式”输出简短结论。'
-    : '';
+    ? '注意：这是一次后续更新（re-review），请重点核对最新提交是否已修复此前问题，以及是否引入新问题。仅当确认此前问题已全部修复且无新增阻塞或中高优先级问题时，才按“情况 B”输出简洁复审通过结论。'
+    : '注意：这是本次 PR 的首次审查，必须进行全面细致的静态审查，并严格按完整结构输出评审意见，不要使用简短的复审放行格式。';
 
-  const customSection = customRules?.trim()
-    ? `\n## 仓库自定义评审规范\n${customRules.trim()}\n`
-    : '';
+  const prHeading = pr.repo
+    ? `## PR [#${pr.number}](https://github.com/${pr.repo}/pull/${pr.number}) Review 意见`
+    : `## PR #${pr.number} Review 意见`;
 
-  const skippedSection = payload.skipped.length
-    ? `\n已跳过/未展开 diff 的文件（共 ${payload.skipped.length} 个）：\n- ${payload.skipped.slice(0, 30).join('\n- ')}${payload.skipped.length > 30 ? `\n- ...（其余 ${payload.skipped.length - 30} 个省略）` : ''}\n`
-    : '';
+  const fullFormatTemplate = `\`\`\`markdown
+${prHeading}
 
-  return `你是一位严谨、务实的高级软件工程师，正在对 GitHub Pull Request 进行自动化代码审查。
-请使用 ${language} 输出简洁、精确、可落地的评审意见。${followUpNote}
-
-## 评审原则
-1. **只指出真正重要的问题**：逻辑 Bug、边界条件、手势/交互冲突、并发/状态机不一致、容错与数据完整性风险、文档与代码口径不一致（死链、漏提交、未同步的构建产物）。
-2. **禁止编造**：只基于提供的 PR 信息与 diff 发表意见，精确引用文件名和行号；不要猜测未展示的代码。
-3. **减少噪音**：不要挑剔无关紧要的格式或命名偏好。
-
-## 严格输出格式（二选一）
-
-### 情况 A：存在待跟进问题时，严格按以下结构输出（空分组可省略）
-\`\`\`markdown
-## PR #${pr.number} Review 意见
-
-<1 段简明总体确认：说明基于本次 diff（commit \`${pr.shortSha || ''}\`）静态审查了哪些核心改动，以及以下是待跟进的修改建议：>
+<1 段简明总体确认：说明已确认 commit \`${pr.shortSha || ''}\` 同步了哪些文档/规则及核心改动，以及基于本次 diff 静态审查后的总体判断；若有待修改项，结尾写“以下是待跟进的修改建议：”>
 
 ### 🔴 高优先级
 
@@ -127,14 +112,42 @@ export function buildPrompt({ pr, payload, language, customRules, isFollowUp }) 
 
 - **<标题>**（\`<文件路径>\` L<行号>）：<一句话问题描述与建议>
 \`\`\`
-（要求：🔴 高优先级 与 🟡 中优先级使用全局连续数字编号 \`1.\` \`2.\` \`3.\`…；🟢 低优先级使用无序列表 \`-\`；分组之间用 \`---\` 分隔。）
+（要求：🔴 高优先级 与 🟡 中优先级使用全局连续数字编号 \`1.\` \`2.\` \`3.\`…；🟢 低优先级使用无序列表 \`-\`；分组之间用 \`---\` 分隔；无问题的空分组可省略。）`;
 
-### 情况 B：无明显问题（或复审已全部修复）时，严格按以下简洁格式输出
+  const outputFormatSection = isFollowUp
+    ? `## 严格输出格式（二选一）
+
+### 情况 A：仍存在未修复问题或引入新问题时，严格按以下结构输出
+${fullFormatTemplate}
+
+### 情况 B：复审确认此前问题已全部修复且无新问题时，严格按以下简洁格式输出
 \`\`\`markdown
 ✅ \`${pr.shortSha || ''}\` <概括已确认/已修复的核心改动>。
 ✅ <文档与链接/边界检查确认>。
 允许合并。
-\`\`\`
+\`\`\``
+    : `## 严格输出格式（首次审查强制使用完整结构）
+
+首次审查**禁止**只输出简短的几行 \`✅ ... 允许合并。\` 结论，必须严格按以下完整结构输出（若确实无任何高/中/低优先级问题，也需保留标题与总体确认段落，并在末尾写明“本次静态审查未发现阻塞问题，允许合并。”）：
+${fullFormatTemplate}`;
+
+  const customSection = customRules?.trim()
+    ? `\n## 仓库自定义评审规范\n${customRules.trim()}\n`
+    : '';
+
+  const skippedSection = payload.skipped.length
+    ? `\n已跳过/未展开 diff 的文件（共 ${payload.skipped.length} 个）：\n- ${payload.skipped.slice(0, 30).join('\n- ')}${payload.skipped.length > 30 ? `\n- ...（其余 ${payload.skipped.length - 30} 个省略）` : ''}\n`
+    : '';
+
+  return `你是一位严谨、务实的高级软件工程师，正在对 GitHub Pull Request 进行自动化代码审查。
+请使用 ${language} 输出简洁、精确、可落地的评审意见。${followUpNote}
+
+## 评审原则
+1. **只指出真正重要的问题**：逻辑 Bug、边界条件、手势/交互冲突、并发/状态机不一致、容错与数据完整性风险、文档与代码口径不一致（死链、漏提交、未同步的构建产物）。
+2. **禁止编造**：只基于提供的 PR 信息与 diff 发表意见，精确引用文件名和行号；不要猜测未展示的代码。
+3. **减少噪音**：不要挑剔无关紧要的格式或命名偏好。
+
+${outputFormatSection}
 ${customSection}
 ## PR 元信息
 - 仓库：${pr.repo}

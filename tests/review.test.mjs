@@ -67,9 +67,41 @@ test('builds structured prompt with custom rules and follow-up notice', () => {
     isFollowUp: true,
   });
   assert.match(prompt, /re-review/);
+  assert.match(prompt, /PR \[#7\]\(https:\/\/github\.com\/TekhneC\/demo\/pull\/7\) Review 意见/);
+  assert.match(prompt, /情况 B/);
   assert.match(prompt, /所有蓝牙解析必须校验时间戳递增/);
   assert.match(prompt, /package-lock\.json/);
   assert.match(prompt, /Fix BLE parsing/);
+});
+
+test('enforces full structured format on initial review without concise approval template', () => {
+  const prompt = buildPrompt({
+    pr: {
+      repo: 'TekhneC/finger_prac_diy',
+      number: 4,
+      title: 'Add interval training',
+      body: 'Implements F80',
+      headRef: 'feat/f80',
+      baseRef: 'main',
+      shortSha: 'd6b9171',
+    },
+    payload: {
+      diffText: '### File: lib/app.dart\n```diff\n+run()\n```',
+      includedCount: 1,
+      skipped: [],
+      truncated: [],
+    },
+    language: 'zh-CN',
+    customRules: '',
+    isFollowUp: false,
+  });
+  assert.match(prompt, /## PR \[#4\]\(https:\/\/github\.com\/TekhneC\/finger_prac_diy\/pull\/4\) Review 意见/);
+  assert.match(prompt, /首次审查强制使用完整结构/);
+  assert.match(prompt, /### 🔴 高优先级/);
+  assert.match(prompt, /### 🟡 中优先级/);
+  assert.match(prompt, /### 🟢 低优先级 \/ 细节建议/);
+  assert.doesNotMatch(prompt, /情况 B/);
+  assert.doesNotMatch(prompt, /严格输出格式（二选一）/);
 });
 
 test('callGemini retries on 503 and 429 with configured delay and succeeds', async () => {
